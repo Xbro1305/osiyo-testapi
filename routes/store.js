@@ -125,7 +125,8 @@ async function computeOnHand() {
   const [stockIns, sales, designs] = await Promise.all([
     StoreStockIn.find().lean(),
     StoreSale.find().lean(),
-    Design.find().select('id designNumber name').lean(),
+    // imageUrl нужен витрине сайта: без картинки дизайн показать нечем.
+    Design.find().select('id designNumber name imageUrl').lean(),
   ]);
   const designById = {};
   for (const d of designs) designById[d.id] = d;
@@ -139,6 +140,7 @@ async function computeOnHand() {
         designId: kind === 'design' ? r.designId : undefined,
         designNumber: d?.designNumber,
         designName: d?.name,
+        imageUrl: d?.imageUrl || null,
         hexColor: kind === 'color' ? r.hexColor : undefined,
         colorName: kind === 'color' ? r.colorName : undefined,
         fabricType: ft,
@@ -238,6 +240,7 @@ async function computeOnHand() {
         label,
         designNumber: g.designNumber,
         designName: g.designName,
+        imageUrl: g.imageUrl || null,
         hexColor: g.hexColor,
         colorName: g.colorName,
         fabricType: g.fabricType,
