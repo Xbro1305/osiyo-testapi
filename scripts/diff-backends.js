@@ -48,6 +48,10 @@ const ENDPOINTS = [
   '/api/store/payments',
   '/api/store/stockin',
   '/api/cash/tx',
+  // The customer site's public feeds. Unauthenticated, and the reason this
+  // list must be derived from the routes rather than from memory.
+  '/api/store/stock',
+  '/api/store/fabric-types',
   '/api/lists',
   '/api/config/numbering',
   '/api/config/does-not-exist',
@@ -141,7 +145,15 @@ function diffs(a, b, path = '', acc = []) {
 //  after proving the sequence of SORT-KEY VALUES is identical. If that
 //  sequence differs, the sort itself is wrong and it fails.
 // ---------------------------------------------------------------------------
+// Response fields the server generates per request. They differ by however
+// long the two calls were apart, which says nothing about the port.
+const GENERATED = {
+  '/api/store/stock': ['updatedAt'],
+  '/api/store/fabric-types': ['updatedAt'],
+};
+
 const SORT_FIELD = [
+  ['/api/store/stock', 'onHandMeters'],
   ['/api/records/', 'date'],
   ['/api/store/', 'date'],
   ['/api/cash/', 'date'],
@@ -153,7 +165,14 @@ const SORT_FIELD = [
   ['/api/qc/', 'createdAt'],
   ['/api/trash', 'deletedAt'],
 ];
-const sortFieldFor = (ep) => (SORT_FIELD.find(([p]) => ep.startsWith(p)) || [])[1];
+// Prefix matching alone is wrong here: '/api/store/stockin' starts with
+// '/api/store/stock'. An entry that does not end in '/' must match the whole
+// path, not a prefix of it.
+const sortFieldFor = (ep) => {
+  const path = ep.split('?')[0];
+  const hit = SORT_FIELD.find(([p]) => (p.endsWith('/') ? path.startsWith(p) : path === p));
+  return hit?.[1];
+};
 
 const rowsOf = (body) => (Array.isArray(body) ? body : Array.isArray(body?.items) ? body.items : null);
 
@@ -162,24 +181,22 @@ function classifyOrder(ep, a, b) {
   const rb = rowsOf(b);
   if (!ra || !rb || ra.length !== rb.length) return null;
 
-  const ids = (rows) => rows.map((r) => r?.id).join('|');
-  if (ids(ra) === ids(rb)) return null;                 // same order — nothing to say
+  // Identify rows by their whole normalised content rather than by an id
+  // field. Not every list has one — the storefront feed's rows are computed
+  // groups with no key at all — and content identity is what "the same rows in
+  // a different order" actually means.
+  const bag = (rows) => rows.map((r) => JSON.stringify(normalise(r))).sort();
+  const sameRows = JSON.stringify(bag(ra)) === JSON.stringify(bag(rb));
+  if (!sameRows) return null;                       // genuinely different data
 
-  const byId = (rows) => new Map(rows.map((r) => [r?.id, r]));
-  const ma = byId(ra);
-  const mb = byId(rb);
-  if (ma.size !== ra.length) return null;               // ids not unique; cannot judge
-  for (const k of ma.keys()) if (!mb.has(k)) return null; // different rows, a real failure
+  if (JSON.stringify(ra.map(normalise)) === JSON.stringify(rb.map(normalise))) return null; // same order
 
   const f = sortFieldFor(ep);
   if (!f) return null;
   const keys = (rows) => rows.map((r) => JSON.stringify(r?.[f])).join('|');
-  if (keys(ra) !== keys(rb)) return null;               // the sort itself differs → fail
+  // If the sort-key sequence differs, the sort itself is wrong — not a tie.
+  if (keys(ra) !== keys(rb)) return null;
 
-  // Same rows, same sort-key sequence, different order among equals.
-  const contentDiff = [];
-  for (const [k, va] of ma) { diffs(normalise(va), normalise(mb.get(k)), `#${k}`, contentDiff); if (contentDiff.length) break; }
-  if (contentDiff.length) return null;
   return `order differs only among rows tied on "${f}" — contents identical`;
 }
 
@@ -217,9 +234,17 @@ async function main() {
       continue;
     }
 
+    const drop = GENERATED[ep] || [];
+    const strip = (b) => {
+      if (!b || typeof b !== 'object' || Array.isArray(b)) return b;
+      const c = { ...b };
+      for (const k of drop) delete c[k];
+      return c;
+    };
+
     const why = [];
     if (m.status !== s.status) why.push(`status mongo=${m.status} sql=${s.status}`);
-    why.push(...diffs(normalise(m.body), normalise(s.body)));
+    why.push(...diffs(normalise(strip(m.body)), normalise(strip(s.body))));
 
     if (why.length) {
       const known = KNOWN[ep];

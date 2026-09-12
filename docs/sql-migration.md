@@ -35,8 +35,24 @@ does create / read-back / update / delete on every collection plus the two
 non-CRUD paths (records archive-batch, the owner-scoped cash book). Writes are
 only ever run against SQL: the Mongo side is production.
 
-Latest run: **6504/6504 rows migrated, 51/51 endpoints identical, 55/55 write
+Latest run: **6504/6504 rows migrated, 53/53 endpoints identical, 55/55 write
 checks passed.**
+
+### The endpoint list must come from the code
+
+The first version of this test passed at 51/51 while the port was INCOMPLETE.
+`GET /api/store/stock` and `/api/store/fabric-types` had not been ported at
+all — they are read by the customer website, not the internal app, so nobody
+listed them and the test never called them. The gap only surfaced because a
+`computeOnHand()` helper turned up in a file that was supposed to be plain
+CRUD.
+
+Both are now ported and covered. Before trusting this test again, re-derive the
+endpoint list from the route files rather than from memory:
+
+```bash
+grep -rhoE "(router|r)\.(get|post|put|delete)\(\s*['\"][^'\"]*" routes/
+```
 
 ### Accepted differences
 

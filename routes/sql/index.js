@@ -16,6 +16,7 @@ import { query } from '../../db/pool.js';
 import { listDocs, rowToDoc, projectDoc } from '../../db/repo.js';
 import { COLLECTIONS, QC_KINDS } from '../../db/schemaMap.js';
 import { sqlCrudRouter } from './crud.js';
+import { computeOnHand, publicKeyOk } from '../../services/storeFeed.js';
 
 // ---------------------------------------------------------------------------
 //  Plain CRUD collections.
@@ -29,8 +30,55 @@ export const trashRouter = sqlCrudRouter(COLLECTIONS.trash, 'trash');
 export const cashRouter = express.Router();
 cashRouter.use('/tx', sqlCrudRouter(COLLECTIONS.cash_tx, 'cash-tx'));
 
-// Local market store — three sibling collections under /api/store.
+// Local market store.
+//
+// Three CRUD collections PLUS two public feeds that the customer website
+// reads. Those two are NOT authenticated (only an optional
+// STORE_STOCK_API_KEY gates them) and they nearly did not get ported — see
+// services/storeFeed.js. They are declared before the CRUD sub-routers so
+// /stock is not shadowed by /stockin's prefix matching.
 export const storeRouter = express.Router();
+
+storeRouter.get('/stock', async (req, res) => {
+  try {
+    if (!publicKeyOk(req, res)) return;
+    const [ins, sales, designs] = await Promise.all([
+      listDocs(COLLECTIONS.store_stockins, { paginated: false }),
+      listDocs(COLLECTIONS.store_sales, { paginated: false }),
+      listDocs(COLLECTIONS.designs, { paginated: false }),
+    ]);
+    const items = computeOnHand({
+      stockIns: ins.rows.map((r) => rowToDoc(r, COLLECTIONS.store_stockins)),
+      sales: sales.rows.map((r) => rowToDoc(r, COLLECTIONS.store_sales)),
+      designs: designs.rows.map((r) => rowToDoc(r, COLLECTIONS.designs)),
+    });
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json({ updatedAt: new Date().toISOString(), count: items.length, items });
+  } catch (err) {
+    console.error('Public store stock error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+storeRouter.get('/fabric-types', async (req, res) => {
+  try {
+    if (!publicKeyOk(req, res)) return;
+    const { rows } = await query('SELECT data FROM config_lists WHERE id = 1');
+    const raw = rows[0]?.data?.stockFabricType || [];
+    // v4 entries are { name, cost }; legacy ones are bare strings.
+    const items = (Array.isArray(raw) ? raw : []).map((x) =>
+      typeof x === 'string'
+        ? { name: x, cost: null }
+        : { name: x?.name ?? '', cost: x?.cost ?? null },
+    );
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json({ updatedAt: new Date().toISOString(), count: items.length, stockFabricType: items });
+  } catch (err) {
+    console.error('Public fabric-types error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
 storeRouter.use('/sales', sqlCrudRouter(COLLECTIONS.store_sales, 'store-sales'));
 storeRouter.use('/payments', sqlCrudRouter(COLLECTIONS.store_payments, 'store-payments'));
 storeRouter.use('/stockin', sqlCrudRouter(COLLECTIONS.store_stockins, 'store-stockin'));
