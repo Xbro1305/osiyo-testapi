@@ -62,6 +62,41 @@ Authorization: Bearer <token>
 ### Valid stationKeys
 `gray_store`, `gray_out`, `input`, `bleach`, `dyeing`, `batching`, `printing`, `curing`, `finishing`, `calendering`, `folding`, `dispatch_in`, `dispatch_out`, `maintenance`, `breakdown`, `dailycheck`
 
+## Environment files
+
+Precedence, highest first: **shell env → `.env.local` → `.env`**.
+
+`.env` is committed and deployed — editing it changes the server too. Machine-
+specific values belong in `.env.local`, which is gitignored:
+
+```bash
+echo "PORT=5001" >> .env.local
+```
+
+A shell variable still wins over both, so `PORT=5001 npm run dev` works without
+any file at all.
+
+> **macOS:** port 5000 is held by AirPlay Receiver (`ControlCenter`) on
+> Monterey and later, so the default `PORT=5000` fails with `EADDRINUSE`.
+> Either switch AirPlay Receiver off in System Settings → General →
+> AirDrop & Handoff, or set `PORT=5001` in `.env.local`.
+
+## Security middleware
+
+Applied globally in `server.js`, in this order:
+
+| Middleware | What it does |
+|---|---|
+| `helmet` | Standard security headers. `Cross-Origin-Resource-Policy` is deliberately set to `cross-origin` so the frontend on another origin can load `/uploads/designs/*`. |
+| `cors` | Allowlist from `CORS_ORIGINS`; warns at boot if unset. |
+| `middleware/sanitize.js` | Deletes `$`-prefixed and dotted keys from body/query/params so request data can't inject Mongo query operators. |
+| `middleware/rateLimit.js` | `authLimiter`: 10 **failed** attempts / 15 min on `/api/auth/login` and `/api/auth/change-passcode`. `apiLimiter`: 600 req / min across `/api`. `/api/health` is mounted before both. |
+| tail handlers | JSON 404 for unknown `/api/*`, plus a central error handler that converts malformed JSON to a 400 and never leaks a stack trace. |
+
+`TRUST_PROXY` **must** be set in production (see `.env.example`) — otherwise the
+rate limiters see the reverse proxy's IP for every request and throttle the
+whole factory as one client.
+
 ## Deploy notes
 
 - **Rotate any password that has been shared in chat or commits.**

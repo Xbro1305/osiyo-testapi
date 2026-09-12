@@ -1,0 +1,20 @@
+{
+  "//": [
+    "nodemon watches js,mjs,cjs,json by default, so editing .env or .env.local",
+    "did NOT restart the server — the process kept running with the old",
+    "environment and features looked silently 'broken' (the QR module stayed",
+    "disabled after DATABASE_URL was added). Watching the env files fixes that.",
+    "",
+    "node_modules and backups are ignored so a dependency install or a fresh",
+    "database dump doesn't trigger a restart storm."
+  ],
+  "watch": ["."],
+  "ext": "js,mjs,cjs,json,env,local,sql",
+  "ignore": [
+    "node_modules/**",
+    "backups/**",
+    "uploads/**",
+    "test/**"
+  ],
+  "delay": 300
+}

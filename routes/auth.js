@@ -22,8 +22,22 @@ const router = express.Router();
 router.post("/login", async (req, res) => {
   try {
     const { login, passcode } = req.body || {};
-    if (!login || !passcode) {
+
+    // Both must be plain strings. The app-level sanitizer already removes
+    // `$`-prefixed keys, so `{"$ne": null}` can't get here — but an ARRAY
+    // (`login=["a","b"]`, trivially produced by a repeated form field) has no
+    // `$` in it and would still reach Mongoose as a non-scalar filter value.
+    // Rejecting anything that isn't a string closes that off at the door.
+    if (typeof login !== "string" || typeof passcode !== "string") {
+      return res.status(400).json({ error: "login and passcode must be strings" });
+    }
+    if (!login.trim() || !passcode) {
       return res.status(400).json({ error: "login and passcode are required" });
+    }
+    // Upper bound on work. bcrypt ignores input past 72 bytes anyway, and a
+    // multi-megabyte login string is only ever an attempt to waste CPU.
+    if (login.length > 128 || passcode.length > 256) {
+      return res.status(400).json({ error: "login or passcode is too long" });
     }
 
     // Find by login (case-sensitive). active:true locks out disabled users.
@@ -84,10 +98,21 @@ router.post("/change-passcode", authenticate, async (req, res) => {
   try {
     const { currentPasscode, newPasscode } = req.body || {};
 
+    // Same reasoning as /login: reject non-strings outright rather than
+    // String()-coercing an object or array into something that only looks
+    // like a passcode.
+    if (typeof currentPasscode !== "string" || typeof newPasscode !== "string") {
+      return res
+        .status(400)
+        .json({ error: "currentPasscode and newPasscode must be strings" });
+    }
     if (!currentPasscode || !newPasscode) {
       return res
         .status(400)
         .json({ error: "currentPasscode and newPasscode are required" });
+    }
+    if (newPasscode.length > 256) {
+      return res.status(400).json({ error: "New passcode is too long" });
     }
     if (String(newPasscode).length < 4) {
       return res
