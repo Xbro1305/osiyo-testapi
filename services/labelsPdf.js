@@ -103,10 +103,13 @@ function fitLine(doc, text, { font, max, min, x, y, maxWidth, color }) {
 function drawLabel(doc, png, roll, order, page) {
   const innerW = page.width - PAD * 2;
 
-  // The design/length line only exists when the order has lines; legacy
-  // single-design orders fall back to the header and may have neither.
+  // The design / fabric / length line only exists when the order has lines;
+  // legacy single-design orders fall back to the header and may have none of
+  // the three. Fabric is per LINE now (one order can mix piqué and jersey),
+  // with the header as the fallback for orders written before that existed.
   const designBits = [
     roll.design_number || order.design_number,
+    roll.fabric_type || order.fabric_type,
     roll.roll_length ? `${trimNum(roll.roll_length)} m` : null,
   ].filter(Boolean);
 
@@ -143,18 +146,11 @@ function drawLabel(doc, png, roll, order, page) {
   }
 }
 
-// Streams the labels into `res`.
-//   opts.widthMm / opts.heightMm — sticker size, defaults to 40 x 30.
-export async function streamLabelsPdf(res, order, rolls, opts = {}) {
-  const widthMm = Number(opts.widthMm) || DEFAULT_LABEL_MM.width;
-  const heightMm = Number(opts.heightMm) || DEFAULT_LABEL_MM.height;
-  const page = { width: widthMm * MM, height: heightMm * MM };
-  const size = [page.width, page.height];
-
+// Lay the whole set out into an open pdfkit document. Shared by both outputs
+// below so a label in the ZIP is byte-for-byte the label on the print sheet —
+// two renderers would drift apart the first time one of them was tweaked.
+async function paintLabels(doc, order, rolls, page, size) {
   const pngs = await Promise.all(rolls.map((r) => qrBuffer(r.code)));
-
-  const doc = new PDFDocument({ size, margin: 0, autoFirstPage: false });
-  doc.pipe(res);
 
   // One sticker per page, in roll order, so the stack comes off the printer in
   // the same order the rolls come off folding.
@@ -171,7 +167,25 @@ export async function streamLabelsPdf(res, order, rolls, opts = {}) {
       .text('No labels issued', PAD, page.height / 2 - 4,
         { width: page.width - PAD * 2, align: 'center', lineBreak: false });
   }
+}
 
+// Sticker geometry from the request's ?w= / ?h=, falling back to the 40x30
+// stock. Kept in one place so the stream and the buffer cannot disagree.
+function pageGeometry(opts = {}) {
+  const widthMm = Number(opts.widthMm) || DEFAULT_LABEL_MM.width;
+  const heightMm = Number(opts.heightMm) || DEFAULT_LABEL_MM.height;
+  const page = { width: widthMm * MM, height: heightMm * MM };
+  return { page, size: [page.width, page.height] };
+}
+
+// Streams the labels into `res`.
+//   opts.widthMm / opts.heightMm — sticker size, defaults to 40 x 30.
+export async function streamLabelsPdf(res, order, rolls, opts = {}) {
+  const { page, size } = pageGeometry(opts);
+
+  const doc = new PDFDocument({ size, margin: 0, autoFirstPage: false });
+  doc.pipe(res);
+  await paintLabels(doc, order, rolls, page, size);
   doc.end();
 
   await new Promise((resolve, reject) => {
@@ -180,4 +194,24 @@ export async function streamLabelsPdf(res, order, rolls, opts = {}) {
   });
 }
 
-export default { streamLabelsPdf, DEFAULT_LABEL_MM };
+// Same labels, returned as a Buffer instead of streamed. This is what the ZIP
+// export packs: each design/fabric/length group becomes its own file, so the
+// print room can send one group to the printer without paging through an
+// eighty-page sheet looking for where the next design starts.
+export async function renderLabelsPdfBuffer(order, rolls, opts = {}) {
+  const { page, size } = pageGeometry(opts);
+
+  const doc = new PDFDocument({ size, margin: 0, autoFirstPage: false });
+  const chunks = [];
+  doc.on('data', (c) => chunks.push(c));
+  const done = new Promise((resolve, reject) => {
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+  });
+
+  await paintLabels(doc, order, rolls, page, size);
+  doc.end();
+  return done;
+}
+
+export default { streamLabelsPdf, renderLabelsPdfBuffer, DEFAULT_LABEL_MM };
