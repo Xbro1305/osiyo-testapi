@@ -272,6 +272,8 @@ export const VALID_STATION_KEYS = new Set([
   'dispatch_in', 'dispatch_out',
   'ombor_in', 'ombor_out',
   'maintenance', 'breakdown', 'dailycheck',
+  // Weaving → warehouse: the movement ledger and its three directories.
+  'weave_wh_ops', 'weave_wh_goods', 'weave_wh_partners', 'weave_wh_stores',
 ]);
 
 // Per-station free-text search whitelist. Same list as routes/records.js.
@@ -294,6 +296,10 @@ export const SEARCHABLE_FIELDS = {
   maintenance: ['machine', 'stationId', 'reason'],
   breakdown:   ['machine', 'stationId', 'type', 'cause'],
   dailycheck:  ['machine', 'stationId', 'result'],
+  weave_wh_ops:      ['docNum', 'notes', 'operator'],
+  weave_wh_goods:    ['code', 'name'],
+  weave_wh_partners: ['code', 'name', 'address', 'phone'],
+  weave_wh_stores:   ['code', 'name', 'person'],
 };
 
 // Equality filters accepted on /records. A whitelist, so a client cannot

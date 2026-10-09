@@ -60,7 +60,7 @@ Authorization: Bearer <token>
 - `GET/POST/DELETE /api/records/:stationKey[/:id]` — generic per-station records
 
 ### Valid stationKeys
-`gray_store`, `gray_out`, `input`, `bleach`, `dyeing`, `batching`, `printing`, `curing`, `finishing`, `calendering`, `folding`, `dispatch_in`, `dispatch_out`, `maintenance`, `breakdown`, `dailycheck`
+`gray_store`, `gray_out`, `input`, `bleach`, `dyeing`, `batching`, `printing`, `curing`, `finishing`, `calendering`, `folding`, `dispatch_in`, `dispatch_out`, `maintenance`, `breakdown`, `dailycheck`, `weave_wh_ops`, `weave_wh_goods`, `weave_wh_partners`, `weave_wh_stores`
 
 ## Environment files
 
