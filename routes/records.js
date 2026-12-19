@@ -1,6 +1,7 @@
 import express from 'express';
 import Record from '../models/Record.js';
 import { authenticate } from '../middleware/auth.js';
+import { parseBulk } from '../middleware/recordsBulk.js';
 import {
   parseListQuery,
   buildProjection,
@@ -23,6 +24,8 @@ const VALID_STATION_KEYS = new Set([
   'weave_wh_ops', 'weave_wh_goods', 'weave_wh_partners', 'weave_wh_stores',
   // Weaving → production: one row per weaver per loom per day.
   'weave_prod',
+  // Weaving → warehouse: one row per roll taken off a loom.
+  'weave_wh_rolls',
 ]);
 
 // ============================================================================
@@ -59,6 +62,7 @@ const SEARCHABLE_FIELDS = {
   weave_wh_partners: ['code', 'name', 'address', 'phone'],
   weave_wh_stores:   ['code', 'name', 'person'],
   weave_prod:        ['tabel', 'article', 'grade', 'notes'],
+  weave_wh_rolls:    ['tabel', 'article', 'notes'],
 };
 
 // Mongo regex-escape — required because user input may contain regex chars
@@ -188,6 +192,43 @@ router.post('/:stationKey', async (req, res) => {
     res.json(result.data);
   } catch (err) {
     console.error('Save record error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// ============================================================================
+//  Bulk save — how the site imports a workbook.
+//
+//  Body: { rows: [{ id, … }], remove: [id, …] }. Rows are upserted by id, so
+//  sending the same file twice changes nothing the second time. `remove` is
+//  only ever what the user ticked in the import dialog.
+//
+//  Limited to the stations that have an import, and to people who may edit
+//  the weaving department: one call can rewrite a month.
+// ============================================================================
+router.post('/:stationKey/bulk', async (req, res) => {
+  try {
+    const stationKey = req.params.stationKey;
+    if (!assertValidKey(stationKey, res)) return;
+    const body = parseBulk(stationKey, req, res);
+    if (!body) return;
+
+    const ops = [
+      ...body.rows.map((row) => ({
+        updateOne: {
+          filter: { stationKey, id: row.id },
+          update: { $set: { id: row.id, stationKey, data: row } },
+          upsert: true,
+        },
+      })),
+      ...(body.remove.length
+        ? [{ deleteMany: { filter: { stationKey, id: { $in: body.remove } } } }]
+        : []),
+    ];
+    const r = ops.length ? await Record.bulkWrite(ops) : null;
+    res.json({ saved: body.rows.length, removed: r?.deletedCount || 0 });
+  } catch (err) {
+    console.error('Bulk save error:', err);
     res.status(500).json({ error: 'Server error' });
   }
 });

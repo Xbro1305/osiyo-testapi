@@ -26,6 +26,7 @@ import express from 'express';
 
 import { authenticate } from '../../middleware/auth.js';
 import { parseListQuery, respondList } from '../../middleware/pagination.js';
+import { parseBulk } from '../../middleware/recordsBulk.js';
 import { query } from '../../db/pool.js';
 import { escapeLike } from '../../db/repo.js';
 import {
@@ -147,6 +148,38 @@ router.post('/:stationKey', async (req, res) => {
     res.json(rows[0].data);
   } catch (err) {
     console.error('Save record error:', err);
+    res.status(500).json({ error: 'Server error' });
+  }
+});
+
+// Bulk save — see the Mongo route for what it is for. One INSERT for all the
+// rows, so a chunk lands whole or not at all.
+router.post('/:stationKey/bulk', async (req, res) => {
+  try {
+    const stationKey = req.params.stationKey;
+    if (!assertValidKey(stationKey, res)) return;
+    const body = parseBulk(stationKey, req, res);
+    if (!body) return;
+
+    if (body.rows.length) {
+      await query(
+        `INSERT INTO records (id, station_key, data)
+         SELECT e->>'id', $1, e FROM jsonb_array_elements($2::jsonb) AS e
+         ON CONFLICT (station_key, id) DO UPDATE SET data = EXCLUDED.data`,
+        [stationKey, JSON.stringify(body.rows)],
+      );
+    }
+    let removed = 0;
+    if (body.remove.length) {
+      const r = await query(
+        'DELETE FROM records WHERE station_key = $1 AND id = ANY($2)',
+        [stationKey, body.remove],
+      );
+      removed = r.rowCount || 0;
+    }
+    res.json({ saved: body.rows.length, removed });
+  } catch (err) {
+    console.error('Bulk save error:', err);
     res.status(500).json({ error: 'Server error' });
   }
 });
